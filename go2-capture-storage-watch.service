@@ -1,0 +1,8 @@
+[Unit]
+Description=Retry GO2 capture disk discovery after delayed USB hotplug
+After=go2-sensor-viewer.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /opt/go2-capture/storage_watch.py
+TimeoutStartSec=50

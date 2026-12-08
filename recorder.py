@@ -237,7 +237,9 @@ class Recorder:
                 'task':task, 'software_provenance':provenance(),
                 'recording_mode':'preview_only',
                 'capture_policy':{'point_snapshot_poll_hz_max':self.points_poll_hz,'status_poll_hz_max':1,
-                    'point_delivery':'latest snapshot, best effort; no history queue'},
+                    'point_delivery':'latest snapshot, best effort; no history queue',
+                    'video_profile':(source_check or {}).get('video_profile'),
+                    'profile_name':'jpeg_space_saver_v1' if (source_check or {}).get('video_profile') else 'upstream_default'},
                 'source_capabilities':{'jpeg_preview':True,'sampled_voxel_xyz':True,
                     'status_json':True,'raw_lidar':False,'raw_imu':False,
                     'video_media_time':False,'video_exposure_time':False},
@@ -285,7 +287,8 @@ class Recorder:
         source_check={'video_fresh':True,'point_version':int(source.get('lidar',{}).get('point_version',0)),
             'point_fresh_at_start':source.get('lidar',{}).get('point_version',0)>first.get('lidar',{}).get('point_version',0),
             'policy':'Save only point versions newer than the preflight baseline; cached geometry is not a new sample',
-            'battery_percent':None,'battery_monitoring':'operator required; no reliable telemetry'}
+            'battery_percent':None,'battery_monitoring':'operator required; no reliable telemetry',
+            'video_profile':(source.get('video') or {}).get('profile')}
         return source_check
 
     def start_task(self,task_id):
@@ -562,8 +565,10 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(); p.add_argument('--host',default='127.0.0.1',choices=['127.0.0.1']); p.add_argument('--port',type=int,default=18889)
     p.add_argument('--data',default=str(Path(__file__).parent/'sessions'))
     p.add_argument('--storage',help='Mounted external directory for new session payloads')
+    p.add_argument('--points-poll-hz',type=float,default=10)
     args=p.parse_args()
-    recorder=Recorder(args.data,communication=Path(__file__).with_name('communication-required').exists(),storage=args.storage); auth=Auth(Path(__file__).parent/'access-token')
+    recorder=Recorder(args.data,communication=Path(__file__).with_name('communication-required').exists(),
+        storage=args.storage,points_poll_hz=args.points_poll_hz); auth=Auth(Path(__file__).parent/'access-token')
     server=ThreadingHTTPServer((args.host,args.port),handler(recorder,auth))
     Path(__file__).with_name('recorder.pid').write_text(str(os.getpid())+'\n')
     recorder.recover_interrupted()

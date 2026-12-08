@@ -20,6 +20,8 @@ GATEWAY=Path('/opt/go2-capture-ap/hotspot_gateway.py')
 UNIT=Path('/etc/systemd/system/go2-capture-recovery.service')
 RECORDER_UNIT=Path('/etc/systemd/system/go2-preview-recorder.service')
 STORAGE_UNIT=Path('/etc/systemd/system/go2-capture-storage.service')
+STORAGE_WATCH_UNIT=Path('/etc/systemd/system/go2-capture-storage-watch.service')
+STORAGE_WATCH_TIMER=Path('/etc/systemd/system/go2-capture-storage-watch.timer')
 SUDOERS=Path('/etc/sudoers.d/go2-capture-recovery')
 PIN_CONFIG=Path('/etc/go2-comfast-boot.json')
 STORAGE_MOUNT=Path('/mnt/go2-capture')
@@ -67,9 +69,10 @@ def remove_static_capture_mount(backup):
 def main():
     if os.geteuid()!=0:
         raise RuntimeError('Run as root on the GO2 capture host')
-    required=['recorder.py','recovery.py','storage_manager.py','hotspot_gateway.py','hotspot.html','hotspot.js',
+    required=['recorder.py','recovery.py','storage_manager.py','storage_watch.py','hotspot_gateway.py','hotspot.html','hotspot.js',
         'index.html','ui.js',
-        'go2-capture-recovery.service','go2-capture-storage.service','go2-preview-recorder.service',
+        'go2-capture-recovery.service','go2-capture-storage.service','go2-capture-storage-watch.service',
+        'go2-capture-storage-watch.timer','go2-preview-recorder.service',
         'go2-capture-recovery.sudoers']
     for name in required:
         if not (SOURCE/name).is_file():raise FileNotFoundError(SOURCE/name)
@@ -79,6 +82,8 @@ def main():
         str(SOURCE/'storage_manager.py'),str(SOURCE/'hotspot_gateway.py')])
     checked(['/usr/bin/systemd-analyze','verify',str(SOURCE/'go2-capture-recovery.service')])
     checked(['/usr/bin/systemd-analyze','verify',str(SOURCE/'go2-capture-storage.service')])
+    checked(['/usr/bin/systemd-analyze','verify',str(SOURCE/'go2-capture-storage-watch.service'),
+        str(SOURCE/'go2-capture-storage-watch.timer')])
     checked(['/usr/bin/systemd-analyze','verify',str(SOURCE/'go2-preview-recorder.service')])
     checked(['/usr/sbin/visudo','-cf',str(SOURCE/'go2-capture-recovery.sudoers')])
 
@@ -92,6 +97,7 @@ def main():
     copy_with_backup(SOURCE/'recorder.py',PROJECT/'recorder.py',backup)
     copy_with_backup(SOURCE/'recovery.py',PROGRAM/'recovery.py',backup)
     copy_with_backup(SOURCE/'storage_manager.py',PROGRAM/'storage_manager.py',backup)
+    copy_with_backup(SOURCE/'storage_watch.py',PROGRAM/'storage_watch.py',backup)
     backup_existing(PIN_CONFIG,backup)
     copy_with_backup(SOURCE/'hotspot_gateway.py',GATEWAY,backup)
     copy_with_backup(SOURCE/'hotspot.html',PROJECT/'hotspot.html',backup)
@@ -100,10 +106,14 @@ def main():
     copy_with_backup(SOURCE/'ui.js',PROJECT/'ui.js',backup)
     copy_with_backup(SOURCE/'go2-capture-recovery.service',UNIT,backup)
     copy_with_backup(SOURCE/'go2-capture-storage.service',STORAGE_UNIT,backup)
+    copy_with_backup(SOURCE/'go2-capture-storage-watch.service',STORAGE_WATCH_UNIT,backup)
+    copy_with_backup(SOURCE/'go2-capture-storage-watch.timer',STORAGE_WATCH_TIMER,backup)
     copy_with_backup(SOURCE/'go2-preview-recorder.service',RECORDER_UNIT,backup)
     copy_with_backup(SOURCE/'go2-capture-recovery.sudoers',SUDOERS,backup)
-    (PROGRAM/'recovery.py').chmod(0o644);(PROGRAM/'storage_manager.py').chmod(0o644);GATEWAY.chmod(0o644)
-    UNIT.chmod(0o644);STORAGE_UNIT.chmod(0o644);RECORDER_UNIT.chmod(0o644);SUDOERS.chmod(0o440)
+    (PROGRAM/'recovery.py').chmod(0o644);(PROGRAM/'storage_manager.py').chmod(0o644)
+    (PROGRAM/'storage_watch.py').chmod(0o644);GATEWAY.chmod(0o644)
+    UNIT.chmod(0o644);STORAGE_UNIT.chmod(0o644);STORAGE_WATCH_UNIT.chmod(0o644)
+    STORAGE_WATCH_TIMER.chmod(0o644);RECORDER_UNIT.chmod(0o644);SUDOERS.chmod(0o440)
     pin_config['files'][str(GATEWAY)]=hashlib.sha256(GATEWAY.read_bytes()).hexdigest()
     pin_temp=PIN_CONFIG.with_suffix('.go2-update-tmp')
     pin_temp.write_text(json.dumps(pin_config,indent=2)+'\n',encoding='utf-8')
@@ -111,8 +121,10 @@ def main():
     checked(['/usr/sbin/visudo','-cf',str(SUDOERS)])
     checked(['/usr/bin/systemd-analyze','verify',str(UNIT)])
     checked(['/usr/bin/systemd-analyze','verify',str(STORAGE_UNIT)])
+    checked(['/usr/bin/systemd-analyze','verify',str(STORAGE_WATCH_UNIT),str(STORAGE_WATCH_TIMER)])
     remove_static_capture_mount(backup)
     checked(['/usr/bin/systemctl','daemon-reload'])
+    checked(['/usr/bin/systemctl','enable','go2-capture-storage-watch.timer'])
     print('STAGED: recovery files installed; no service was restarted')
     print('BACKUP:',backup)
     print('NEXT: restart only the capture hotspot gateway in a maintenance window, then run the acceptance checklist')

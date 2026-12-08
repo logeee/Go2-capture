@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic GO2 capture disk recovery
+
+[Timer]
+OnBootSec=30
+OnUnitInactiveSec=30
+AccuracySec=5
+Unit=go2-capture-storage-watch.service
+
+[Install]
+WantedBy=timers.target

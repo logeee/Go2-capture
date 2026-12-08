@@ -13,6 +13,21 @@ Operators may alternate two capture disks: stop the current session, safely
 disconnect the current disk, attach the other disk, then use the full recovery
 button. No UUID edit is required.
 
+The recorder never falls back to the internal NVMe. If the external disk is
+late after boot, `go2-capture-storage-watch.timer` retries discovery and starts
+the recorder automatically as soon as exactly one eligible disk appears. Until
+then the mobile page stays available and shows an explicit external-storage
+blocker instead of presenting a non-functional Start button.
+
+## Space-saving capture profile
+
+The deployed viewer patch records visible-light preview frames as JPEG at
+640x360, about 2 FPS, quality 65. Preview point snapshots are polled at 1 Hz;
+complete retained point-cloud communication messages remain enabled at their
+available rate. A 73.798-second live acceptance run wrote 24,860,659 bytes,
+which extrapolates to about 1.13 GiB/hour. This is a short-run estimate, not an
+endurance guarantee.
+
 GO2 机载多模态采集服务。它通过本地网页创建任务、开始/停止录制、查看状态并按会话导出数据包。
 
 ## 当前能力
