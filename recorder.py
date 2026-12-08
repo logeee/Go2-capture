@@ -50,8 +50,12 @@ def provenance():
 
 class Recorder:
     def __init__(self, root, source='http://127.0.0.1:18888', segment_seconds=60,
-                 segment_bytes=64*1024*1024, minimum_free=1024*1024*1024, points_poll_hz=10, max_seconds=0, communication=False):
+                 segment_bytes=64*1024*1024, minimum_free=1024*1024*1024, points_poll_hz=10,
+                 max_seconds=0, communication=False, storage=None):
         self.root = Path(root); self.root.mkdir(parents=True, exist_ok=True)
+        self.storage_root = Path(storage) if storage else self.root
+        if storage and not self.storage_root.is_dir():
+            raise ValueError('External capture storage is not mounted')
         if source != 'http://127.0.0.1:18888':
             raise ValueError('Only the existing local viewer is permitted')
         self.source = source
@@ -66,6 +70,7 @@ class Recorder:
         self.lock = threading.RLock(); self.lifecycle = threading.Lock()
         self.thread = None; self.session = None; self.halt = threading.Event()
         self.tasks=TaskStore(self.root/'_tasks');self.preview_jpeg=None;self.recovery=[]
+        self.active_marker=self.root/'.active-session'
         self.source_readiness={'state':'checking','message':'正在检查视频及点云更新','checked_monotonic_ns':None}
         self.monitor_stop=threading.Event();self.monitor_thread=None
 
@@ -107,7 +112,16 @@ class Recorder:
 
     def recover_interrupted(self):
         """Run only after binding the sole recorder port; never resume a session."""
-        for path in sorted(self.root.iterdir()):
+        targets=[]
+        try:
+            sid=self.active_marker.read_text(encoding='ascii').strip()
+            if re.fullmatch(r'[0-9]{8}T[0-9]{6}-[a-f0-9]{8}',sid):targets=[self.root/sid]
+        except OSError:pass
+        if not targets:
+            # Legacy internal sessions are cheap to inspect. Historical external
+            # symlinks can contain many GiB and are never walked during startup.
+            targets=[path for path in sorted(self.root.iterdir()) if not path.is_symlink()]
+        for path in targets:
             try:
                 manifest=path/'manifest.json'
                 if not path.is_dir() or not manifest.is_file():continue
@@ -128,8 +142,13 @@ class Recorder:
                          recovery_wall_ns=time.time_ns(),recovery_policy='Preserve existing bytes; never automatically resume recording')
             if capture:value['communication_capture']=capture
             tmp=manifest.with_suffix('.recovery-tmp');tmp.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding='utf-8');os.replace(str(tmp),str(manifest))
-            (path/'quality.json').write_text(json.dumps(assess_session(path),indent=2),encoding='utf-8')
+            (path/'quality.json').write_text(json.dumps({
+                'session_ended_cleanly':False,'integrity_ok':None,
+                'integrity_verification':'deferred; interrupted payload was preserved without startup scanning',
+                'session_id':sid},indent=2),encoding='utf-8')
             self.recovery.append({'id':sid,'state':'interrupted','message':value['last_error']})
+            try:self.active_marker.unlink()
+            except FileNotFoundError:pass
 
     def comm(self,op,**values):
         with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
@@ -178,7 +197,9 @@ class Recorder:
                 last=by_id.get(task['session_ids'][-1]) if task['session_ids'] else None
                 task['state']='recording' if active and self.session['task']['task_id']==task['id'] else 'saved' if last and last['state']=='stopped' else 'interrupted' if last else 'ready'
             return {'schema': SCHEMA, 'limitations': LIMITATIONS, 'source': self.source,
-                    'disk_free_bytes': shutil.disk_usage(self.root).free,
+                    'disk_free_bytes': shutil.disk_usage(self.storage_root).free,
+                    'storage_path':str(self.storage_root),
+                    'storage_external':self.storage_root != self.root,
                     'session': json.loads(json.dumps(self.session)) if self.session else None,
                     'stream_health':health,
                     'startup_recovery':self.recovery,
@@ -200,10 +221,17 @@ class Recorder:
         with self.lifecycle, self.lock:
             if self.thread and self.thread.is_alive():
                 raise ValueError('A session is already running')
-            if shutil.disk_usage(self.root).free < self.minimum_free:
+            if shutil.disk_usage(self.storage_root).free < self.minimum_free:
                 raise ValueError('Insufficient free space')
             sid = time.strftime('%Y%m%dT%H%M%S') + '-' + uuid.uuid4().hex[:8]
-            self.path = self.root / sid; self.path.mkdir()
+            catalog_path=self.root/sid
+            self.path=self.storage_root/sid
+            self.path.mkdir()
+            if self.storage_root != self.root:
+                try:catalog_path.symlink_to(self.path,target_is_directory=True)
+                except Exception:
+                    self.path.rmdir()
+                    raise
             self.session = {'id': sid, 'label': str(label)[:120], 'state': 'recording',
                 'max_session_seconds':self.max_seconds,'source_check':source_check,
                 'task':task, 'software_provenance':provenance(),
@@ -226,6 +254,9 @@ class Recorder:
             self.initial_point_version=source_check['point_version'] if source_check else -1
             self.data = self.index = None; self.segment_size = 0
             self.save_manifest()
+            marker_tmp=self.active_marker.with_suffix('.tmp')
+            marker_tmp.write_text(sid+'\n',encoding='ascii')
+            os.replace(str(marker_tmp),str(self.active_marker))
             if self.communication:
                 try:
                     self.comm('start',session_id=sid,duration_seconds=self.max_seconds)
@@ -235,6 +266,8 @@ class Recorder:
                     self.session['communication_source']='complete retained post-DTLS messages before local sampling; not laser returns'
                     self.save_manifest()
                 except Exception as exc:
+                    try:self.active_marker.unlink()
+                    except FileNotFoundError:pass
                     self.session.update(state='stopped',last_error=str(exc),errors=1);self.save_manifest()
                     raise ValueError('Complete communication recorder unavailable: '+str(exc))
             self.thread = threading.Thread(target=self.run, daemon=True); self.thread.start()
@@ -280,7 +313,7 @@ class Recorder:
     def _record(self, kind, body, meta):
         with self.lock:
             if self.halt.is_set(): return
-            if shutil.disk_usage(self.root).free < self.minimum_free:
+            if shutil.disk_usage(self.storage_root).free < self.minimum_free:
                 self.session['last_error'] = 'Low disk space; recording stopped'
                 self.halt.set(); return
             now = time.monotonic()
@@ -429,6 +462,8 @@ class Recorder:
                 try:
                     (self.path/'quality.json').write_text(json.dumps(assess_session(self.path),indent=2),encoding='utf-8')
                 except Exception as exc:self.error(exc);self.save_manifest()
+                try:self.active_marker.unlink()
+                except FileNotFoundError:pass
 
 def handler(recorder,auth):
     class Handler(BaseHTTPRequestHandler):
@@ -525,8 +560,10 @@ def handler(recorder,auth):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(); p.add_argument('--host',default='127.0.0.1',choices=['127.0.0.1']); p.add_argument('--port',type=int,default=18889)
-    p.add_argument('--data',default=str(Path(__file__).parent/'sessions')); args=p.parse_args()
-    recorder=Recorder(args.data,communication=Path(__file__).with_name('communication-required').exists()); auth=Auth(Path(__file__).parent/'access-token')
+    p.add_argument('--data',default=str(Path(__file__).parent/'sessions'))
+    p.add_argument('--storage',help='Mounted external directory for new session payloads')
+    args=p.parse_args()
+    recorder=Recorder(args.data,communication=Path(__file__).with_name('communication-required').exists(),storage=args.storage); auth=Auth(Path(__file__).parent/'access-token')
     server=ThreadingHTTPServer((args.host,args.port),handler(recorder,auth))
     Path(__file__).with_name('recorder.pid').write_text(str(os.getpid())+'\n')
     recorder.recover_interrupted()

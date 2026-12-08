@@ -18,8 +18,10 @@ PROJECT=Path('/home/unitree/go2-preview-recorder')
 PROGRAM=Path('/opt/go2-capture')
 GATEWAY=Path('/opt/go2-capture-ap/hotspot_gateway.py')
 UNIT=Path('/etc/systemd/system/go2-capture-recovery.service')
+RECORDER_UNIT=Path('/etc/systemd/system/go2-preview-recorder.service')
 SUDOERS=Path('/etc/sudoers.d/go2-capture-recovery')
 PIN_CONFIG=Path('/etc/go2-comfast-boot.json')
+STORAGE_MOUNT=Path('/mnt/go2-capture')
 BACKUPS=Path('/var/backups/go2-capture-recovery')
 
 
@@ -45,14 +47,18 @@ def main():
         raise RuntimeError('Run as root on the GO2 capture host')
     required=['recorder.py','recovery.py','hotspot_gateway.py','hotspot.html','hotspot.js',
         'index.html','ui.js',
-        'go2-capture-recovery.service','go2-capture-recovery.sudoers']
+        'go2-capture-recovery.service','go2-preview-recorder.service',
+        'go2-capture-recovery.sudoers']
     for name in required:
         if not (SOURCE/name).is_file():raise FileNotFoundError(SOURCE/name)
     if not PROJECT.is_dir() or not GATEWAY.is_file() or not PIN_CONFIG.is_file():
         raise RuntimeError('Existing capture project/hotspot installation not found')
+    if not STORAGE_MOUNT.is_mount() or not (STORAGE_MOUNT/'GO2-Capture/sessions').is_dir():
+        raise RuntimeError('External capture disk must be mounted at /mnt/go2-capture')
 
     checked(['/usr/bin/python3','-m','py_compile',str(SOURCE/'recorder.py'),str(SOURCE/'recovery.py'),str(SOURCE/'hotspot_gateway.py')])
     checked(['/usr/bin/systemd-analyze','verify',str(SOURCE/'go2-capture-recovery.service')])
+    checked(['/usr/bin/systemd-analyze','verify',str(SOURCE/'go2-preview-recorder.service')])
     checked(['/usr/sbin/visudo','-cf',str(SOURCE/'go2-capture-recovery.sudoers')])
 
     old_gateway_hash=hashlib.sha256(GATEWAY.read_bytes()).hexdigest()
@@ -71,9 +77,10 @@ def main():
     copy_with_backup(SOURCE/'index.html',PROJECT/'index.html',backup)
     copy_with_backup(SOURCE/'ui.js',PROJECT/'ui.js',backup)
     copy_with_backup(SOURCE/'go2-capture-recovery.service',UNIT,backup)
+    copy_with_backup(SOURCE/'go2-preview-recorder.service',RECORDER_UNIT,backup)
     copy_with_backup(SOURCE/'go2-capture-recovery.sudoers',SUDOERS,backup)
     (PROGRAM/'recovery.py').chmod(0o644);GATEWAY.chmod(0o644)
-    UNIT.chmod(0o644);SUDOERS.chmod(0o440)
+    UNIT.chmod(0o644);RECORDER_UNIT.chmod(0o644);SUDOERS.chmod(0o440)
     pin_config['files'][str(GATEWAY)]=hashlib.sha256(GATEWAY.read_bytes()).hexdigest()
     pin_temp=PIN_CONFIG.with_suffix('.go2-update-tmp')
     pin_temp.write_text(json.dumps(pin_config,indent=2)+'\n',encoding='utf-8')

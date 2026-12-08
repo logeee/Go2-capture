@@ -1,6 +1,7 @@
 [Unit]
 Description=GO2 local authenticated collection service
-After=go2-sensor-viewer.service
+After=go2-sensor-viewer.service mnt-go2\x2dcapture.mount
+RequiresMountsFor=/mnt/go2-capture
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
@@ -9,7 +10,8 @@ Type=simple
 User=unitree
 Group=unitree
 WorkingDirectory=/home/unitree/go2-preview-recorder
-ExecStart=/usr/bin/python3 -u /home/unitree/go2-preview-recorder/recorder.py --host 127.0.0.1 --port 18889
+ExecStartPre=/usr/bin/mountpoint -q /mnt/go2-capture
+ExecStart=/usr/bin/python3 -u /home/unitree/go2-preview-recorder/recorder.py --host 127.0.0.1 --port 18889 --storage /mnt/go2-capture/GO2-Capture/sessions
 Restart=on-failure
 RestartSec=3
 KillSignal=SIGTERM

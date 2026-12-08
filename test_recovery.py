@@ -14,7 +14,20 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(json.loads((p/'manifest.json').read_text())['state'],'interrupted')
             self.assertIsNone(r.session);self.assertIsNone(r.thread)
             self.assertFalse(json.loads((p/'quality.json').read_text())['session_ended_cleanly'])
+            self.assertIsNone(json.loads((p/'quality.json').read_text())['integrity_ok'])
             self.assertEqual(r.snapshot()['startup_recovery'][0]['id'],p.name)
+
+    def test_active_pointer_limits_recovery_to_one_external_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);active=root/'20261118T120000-abcdef01';active.mkdir()
+            stale=root/'20261118T120001-abcdef02';stale.mkdir()
+            for path in (active,stale):
+                (path/'manifest.json').write_text(json.dumps({'id':path.name,'state':'recording'}))
+            (root/'.active-session').write_text(active.name)
+            r=Recorder(tmp);r.recover_interrupted()
+            self.assertEqual(json.loads((active/'manifest.json').read_text())['state'],'interrupted')
+            self.assertEqual(json.loads((stale/'manifest.json').read_text())['state'],'recording')
+            self.assertFalse((root/'.active-session').exists())
 
     def test_orphan_communication_stopped_only_for_matching_session(self):
         with tempfile.TemporaryDirectory() as tmp:

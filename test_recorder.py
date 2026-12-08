@@ -9,6 +9,7 @@ import time
 import unittest
 import urllib.request
 import urllib.error
+from unittest.mock import patch
 from http.cookiejar import CookieJar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -152,6 +153,26 @@ class Integration(unittest.TestCase):
             with self.assertRaises(ValueError):r.start()
             with self.assertRaises(ValueError):r.start(task={'notes':'a'*1025})
             with self.assertRaises(ValueError):r.start(task={'unsupported':'x'})
+
+    def test_external_storage_holds_payload_and_catalog_keeps_link(self):
+        with tempfile.TemporaryDirectory() as catalog, tempfile.TemporaryDirectory() as storage:
+            r=Recorder(catalog,storage=storage,minimum_free=0)
+            with patch.object(Path,'symlink_to') as symlink:
+                session=r.start('external fixture')
+                r.stop()
+            catalog_path=Path(catalog)/session['id']
+            storage_path=Path(storage)/session['id']
+            symlink.assert_called_once_with(storage_path,target_is_directory=True)
+            self.assertTrue((storage_path/'manifest.json').is_file())
+            status=r.snapshot()
+            self.assertTrue(status['storage_external'])
+            self.assertEqual(status['storage_path'],storage)
+
+    def test_missing_external_storage_fails_closed(self):
+        with tempfile.TemporaryDirectory() as catalog:
+            missing=Path(catalog)/'not-mounted'
+            with self.assertRaisesRegex(ValueError,'not mounted'):
+                Recorder(catalog,storage=missing)
 
     def test_quality_detects_gaps_resets_and_corruption(self):
         with tempfile.TemporaryDirectory() as tmp:
