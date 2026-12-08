@@ -1,0 +1,20 @@
+[Unit]
+Description=GO2 local authenticated collection service
+After=go2-sensor-viewer.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=unitree
+Group=unitree
+WorkingDirectory=/home/unitree/go2-preview-recorder
+ExecStart=/usr/bin/python3 -u /home/unitree/go2-preview-recorder/recorder.py --host 127.0.0.1 --port 18889
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=30
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,36 @@
+__pycache__/
+*.py[cod]
+*.log
+*.zip
+*.tar
+*.tar.gz
+
+# Runtime state and collected data
+sessions/
+deliveries/
+access-token
+recorder.pid
+passive-capture.sock
+*.tmp
+
+# Local verification outputs
+quality-*.json
+verification*.json
+reboot-*.json
+sdk-*.json
+CURRENT_STATUS.json
+MVP_DELIVERY.json
+expected-files.json
+
+# Hardware investigation and generated staging trees
+maintenance/
+ap-safety-stage/
+ap-single-owner-stage/
+mobile-stage-*/
+offline_ingress/build/
+offline_ingress/reference/
+
+# Local launchers and editor files
+*.cmd
+.vscode/
+.idea/
