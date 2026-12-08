@@ -108,9 +108,14 @@ class Recorder:
     def recover_interrupted(self):
         """Run only after binding the sole recorder port; never resume a session."""
         for path in sorted(self.root.iterdir()):
-            manifest=path/'manifest.json'
-            if not path.is_dir() or not manifest.is_file():continue
-            value=json.loads(manifest.read_text(encoding='utf-8'))
+            try:
+                manifest=path/'manifest.json'
+                if not path.is_dir() or not manifest.is_file():continue
+                value=json.loads(manifest.read_text(encoding='utf-8'))
+            except (OSError,UnicodeError,json.JSONDecodeError,ValueError) as exc:
+                self.recovery.append({'id':path.name,'state':'unavailable',
+                    'message':'Saved session storage unavailable; skipped safely: '+type(exc).__name__})
+                continue
             if value.get('state')!='recording':continue
             sid=value['id'];capture=None
             if self.communication:
@@ -145,8 +150,8 @@ class Recorder:
                     'waiting' if age is None else 'stale' if age>3 else 'receiving')}
             summaries=[]
             for path in sorted(self.root.iterdir()):
-                if path.is_dir() and (path/'manifest.json').exists():
-                    try:
+                try:
+                    if path.is_dir() and (path/'manifest.json').exists():
                         manifest=json.loads((path/'manifest.json').read_text())
                         summary={k:manifest.get(k) for k in ('id','label','task','state','video','points','status','bytes','errors','last_error','recording_mode','communication_records','complete_cloud_messages','bytes_total')}
                         started=manifest.get('started_monotonic_ns');stopped=manifest.get('stopped_monotonic_ns')
@@ -159,7 +164,7 @@ class Recorder:
                             summary['duration_seconds']=round((stopped-started)/1e9,3)
                             summary['duration_estimated']=estimated
                         summaries.append(summary)
-                    except (ValueError,OSError):pass
+                except (ValueError,OSError):pass
             tasks=self.tasks.list()
             if self.session:
                 capture=self.session.get('communication_live',{})

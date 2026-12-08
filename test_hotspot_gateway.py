@@ -33,6 +33,14 @@ class BoundaryTests(unittest.TestCase):
   h=self.request('/api/recover',method='POST',extra={'Content-Type':'application/json','Content-Length':str(len(body))},body=body)
   self.assertEqual(h.json_reply.call_args.args[0],400)
   self.access.start_recovery.assert_not_called()
+ def test_recovery_command_is_fixed_and_non_blocking(self):
+  config=dict(project=self.temp.name,ready_file=str(self.ready),network='192.168.50.0/24',public_origin='http://192.168.50.1',address='192.168.50.1')
+  access=G.CaptureAccess(config)
+  access.recovery_status=Mock(return_value={'state':'idle'})
+  with patch.object(G.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout='')) as run:
+   access.start_recovery()
+  self.assertEqual(run.call_args.args[0],['/usr/bin/sudo','-n','/usr/bin/systemctl','start','--no-block','go2-capture-recovery.service'])
+  self.assertNotIn('shell',run.call_args.kwargs)
  def test_sources_outside_ap_rejected(self):
   for peer in ('192.168.123.18','192.168.40.55','192.168.50.1','127.0.0.1'):
    self.assertEqual(self.request(peer=peer).json_reply.call_args.args[0],403)

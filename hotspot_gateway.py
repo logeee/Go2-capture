@@ -15,7 +15,7 @@ def trial_owned(session,cfg):
 GET=re.compile(r'^/(?:api/status|api/recovery/status|api/preview\.jpg(?:\?v=[0-9]+)?|api/quality/'+SID+r'|export/'+SID+r')$')
 POST=re.compile(r'^/api/(?:tasks|tasks/task-[a-f0-9]{16}/start|start|stop|recover)$')
 RECOVERY_STATUS=Path('/run/go2-capture-recovery/status.json')
-RECOVERY_COMMAND=['/usr/bin/sudo','-n','/usr/bin/systemctl','start','go2-capture-recovery.service']
+RECOVERY_COMMAND=['/usr/bin/sudo','-n','/usr/bin/systemctl','start','--no-block','go2-capture-recovery.service']
 
 class Backend:
     def __init__(self,root,timeout=15):

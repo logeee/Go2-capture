@@ -15,9 +15,10 @@ class Clock:
 
 
 class Backend:
-    def __init__(self,active=True):
+    def __init__(self,active=True,start_failures=0):
         self.active=active
         self.started=False
+        self.start_failures=start_failures
         self.calls=[]
     def json(self,path,data=None,timeout=15):
         self.calls.append((path,data))
@@ -32,6 +33,9 @@ class Backend:
         if path=='/api/tasks':
             return {'id':'task-1234567890abcdef'}
         if path=='/api/tasks/task-1234567890abcdef/start':
+            if self.start_failures:
+                self.start_failures-=1
+                raise RuntimeError('点云尚未持续更新，缓存点云不能作为新数据采集')
             self.started=True
             return {'id':'20261208T100000-12345678'}
         raise AssertionError(path)
@@ -73,6 +77,35 @@ class SystemRecoveryTests(unittest.TestCase):
         self.assertEqual(services[-1],('start',R.RECORDER))
         self.assertNotIn(('restart',R.RECORDER),services)
         self.assertEqual(statuses[-1]['state'],'failed')
+
+    def test_recorder_login_race_is_retried(self):
+        backend=Backend(active=False);services=[];statuses=[];clock=Clock();calls=[]
+        samples=iter([
+            {'connected':True,'video':{'frames':10},'lidar':{'point_version':20}},
+            {'connected':True,'video':{'frames':11},'lidar':{'point_version':21}},
+            {'connected':True,'video':{'frames':12},'lidar':{'point_version':22}},
+        ])
+        def factory():
+            calls.append(len(calls)+1)
+            if len(calls)==2:raise OSError('recorder socket not listening yet')
+            return backend
+        controller=self.controller(backend,lambda:next(samples),services,statuses,clock)
+        controller.backend_factory=factory
+        self.assertEqual(controller.run()['state'],'succeeded')
+        self.assertGreaterEqual(len(calls),3)
+
+    def test_transient_source_preflight_is_retried_on_same_task(self):
+        backend=Backend(active=False,start_failures=2);services=[];statuses=[];clock=Clock()
+        samples=iter([
+            {'connected':True,'video':{'frames':10},'lidar':{'point_version':20}},
+            {'connected':True,'video':{'frames':11},'lidar':{'point_version':21}},
+            {'connected':True,'video':{'frames':12},'lidar':{'point_version':22}},
+        ])
+        result=self.controller(backend,lambda:next(samples),services,statuses,clock).run()
+        starts=[call for call in backend.calls if call[0].endswith('/start')]
+        self.assertEqual(len(starts),3)
+        self.assertEqual({path for path,_ in starts},{'/api/tasks/task-1234567890abcdef/start'})
+        self.assertEqual(result['state'],'succeeded')
 
     def test_service_runner_rejects_browser_selected_targets(self):
         with patch.object(R.subprocess,'run') as run:

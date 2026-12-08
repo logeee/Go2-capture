@@ -39,10 +39,15 @@ class Backend:
         if data is not None:
             headers={'Content-Type':'application/json','Origin':self.base}
             body=json.dumps(data).encode()
-        with self.http.open(urllib.request.Request(self.base+path,data=body,headers=headers),timeout=timeout) as response:
-            value=json.load(response)
-            if response.status!=200:raise RuntimeError(value.get('error','Recorder request failed'))
-            return value
+        try:
+            with self.http.open(urllib.request.Request(self.base+path,data=body,headers=headers),timeout=timeout) as response:
+                value=json.load(response)
+                if response.status!=200:raise RuntimeError(value.get('error','Recorder request failed'))
+                return value
+        except urllib.error.HTTPError as exc:
+            try:message=json.load(exc).get('error','Recorder request failed')
+            except (ValueError,AttributeError):message='Recorder request failed'
+            raise RuntimeError(message) from exc
 
 
 def viewer_status():
@@ -105,12 +110,13 @@ class RecoveryController:
             self.sleep(1)
         raise TimeoutError('Viewer video/point cloud did not advance')
 
-    def wait_recorder(self,backend,deadline):
+    def wait_recorder(self,deadline):
         last=None
         while self.remaining(deadline)>0:
             try:
+                backend=self.backend_factory()
                 last=backend.json('/api/status',timeout=min(5,self.remaining(deadline)))
-                if (last.get('source_readiness') or {}).get('state')=='ready':return last
+                if (last.get('source_readiness') or {}).get('state')=='ready':return backend,last
             except (OSError,ValueError,RuntimeError,urllib.error.URLError):pass
             self.sleep(1)
         raise TimeoutError('Recorder did not become ready: %r' % ((last or {}).get('source_readiness'),))
@@ -124,6 +130,17 @@ class RecoveryController:
             if last.get('video',0)>0 and last.get('points',0)>0:return last
             self.sleep(1)
         raise TimeoutError('New session did not receive video and point cloud data')
+
+    def start_task(self,backend,task_id,deadline):
+        transient=('不能开始采集','不能作为新数据采集','无法读取数据源')
+        last=None
+        while self.remaining(deadline)>0:
+            try:return backend.json('/api/tasks/'+task_id+'/start',{})
+            except RuntimeError as exc:
+                last=str(exc)
+                if not any(text in last for text in transient):raise
+            self.sleep(1)
+        raise TimeoutError('New session preflight did not become ready: '+str(last))
 
     def run(self):
         deadline=self.monotonic()+TOTAL_TIMEOUT_SECONDS
@@ -143,11 +160,11 @@ class RecoveryController:
             self.update('restarting_recorder','视频和点云已恢复，正在重启录制服务',viewer=progress)
             self.service_runner('restart',RECORDER)
 
-            backend=self.backend_factory();self.wait_recorder(backend,deadline)
+            backend,_=self.wait_recorder(deadline)
             self.update('starting_new_session','数据源检查通过，正在创建新任务')
             task=backend.json('/api/tasks',{'name':'恢复后采集 '+time.strftime('%Y-%m-%d %H:%M:%S'),
                 'notes':'automatic capture pipeline recovery'})
-            session=backend.json('/api/tasks/'+task['id']+'/start',{})
+            session=self.start_task(backend,task['id'],deadline)
             self.started_session=session.get('id')
             if not self.started_session:raise RuntimeError('Recorder did not return a session ID')
             progress=self.wait_recording_progress(backend,self.started_session,deadline)
