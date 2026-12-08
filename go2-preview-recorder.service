@@ -1,7 +1,7 @@
 [Unit]
 Description=GO2 local authenticated collection service
-After=go2-sensor-viewer.service mnt-go2\x2dcapture.mount
-RequiresMountsFor=/mnt/go2-capture
+Requires=go2-capture-storage.service
+After=go2-sensor-viewer.service go2-capture-storage.service
 StartLimitIntervalSec=60
 StartLimitBurst=5
 

@@ -1,0 +1,12 @@
+[Unit]
+Description=Select the currently attached GO2 capture disk
+Before=go2-preview-recorder.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /opt/go2-capture/storage_manager.py ensure --wait 20
+RemainAfterExit=yes
+TimeoutStartSec=35
+
+[Install]
+WantedBy=multi-user.target

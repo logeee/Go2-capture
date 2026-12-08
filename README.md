@@ -1,5 +1,18 @@
 # GO2 Capture
 
+## Replaceable capture disks
+
+The recorder does not bind to one filesystem UUID. On every boot and full
+recovery, `storage_manager.py` selects the single attached USB mass-storage
+filesystem of at least 100 GiB, mounts it at `/mnt/go2-capture`, and creates
+`GO2-Capture/sessions` when needed. The internal NVMe and small USB installer
+media are excluded. With no eligible disk, or with two eligible disks attached,
+recording fails closed instead of falling back to internal storage.
+
+Operators may alternate two capture disks: stop the current session, safely
+disconnect the current disk, attach the other disk, then use the full recovery
+button. No UUID edit is required.
+
 GO2 机载多模态采集服务。它通过本地网页创建任务、开始/停止录制、查看状态并按会话导出数据包。
 
 ## 当前能力

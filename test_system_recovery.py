@@ -61,7 +61,8 @@ class SystemRecoveryTests(unittest.TestCase):
             {'connected':True,'video':{'frames':12},'lidar':{'point_version':22}},
         ])
         result=self.controller(backend,lambda:next(samples),services,statuses,clock).run()
-        self.assertEqual(services,[('restart',R.VIEWER),('restart',R.RECORDER)])
+        self.assertEqual(services,[('restart',R.STORAGE),('restart',R.VIEWER),
+            ('restart',R.RECORDER),('restart',R.HOTSPOT)])
         self.assertIn(('/api/stop',{}),backend.calls)
         self.assertIn(('/api/tasks/task-1234567890abcdef/start',{}),backend.calls)
         self.assertEqual(result['state'],'succeeded')
@@ -73,7 +74,8 @@ class SystemRecoveryTests(unittest.TestCase):
         stalled=lambda:{'connected':True,'video':{'frames':10},'lidar':{'point_version':20}}
         with self.assertRaises(TimeoutError):
             self.controller(backend,stalled,services,statuses,clock).run()
-        self.assertEqual(services[0],('restart',R.VIEWER))
+        self.assertEqual(services[0],('restart',R.STORAGE))
+        self.assertEqual(services[1],('restart',R.VIEWER))
         self.assertEqual(services[-1],('start',R.RECORDER))
         self.assertNotIn(('restart',R.RECORDER),services)
         self.assertEqual(statuses[-1]['state'],'failed')
@@ -112,6 +114,27 @@ class SystemRecoveryTests(unittest.TestCase):
             with self.assertRaises(ValueError):R.service_action('restart','ssh.service')
             with self.assertRaises(ValueError):R.service_action('stop',R.RECORDER)
             run.assert_not_called()
+
+    def test_missing_storage_stops_before_restarting_data_pipeline(self):
+        backend=Backend(active=False);services=[];statuses=[];clock=Clock()
+        def service(action,name):
+            services.append((action,name))
+            if name==R.STORAGE:
+                raise RuntimeError('未检测到外置大容量采集硬盘，请检查硬盘、拓展坞和供电')
+        controller=R.RecoveryController(
+            backend_factory=lambda:backend,
+            viewer_reader=lambda:None,
+            service_runner=service,
+            status_writer=lambda value:statuses.append(value),
+            monotonic=clock.monotonic,
+            monotonic_ns=clock.ns,
+            sleep=lambda _:None,
+            boot_id_reader=lambda:'test-boot')
+        with self.assertRaisesRegex(RuntimeError,'未检测到外置'):
+            controller.run()
+        self.assertEqual(services,[('restart',R.STORAGE)])
+        self.assertEqual(statuses[-1]['state'],'failed')
+        self.assertIn('未检测到外置',statuses[-1]['message'])
 
 
 if __name__=='__main__':
