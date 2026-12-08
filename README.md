@@ -8,6 +8,7 @@ GO2 机载多模态采集服务。它通过本地网页创建任务、开始/停
 - 机载保存 JPEG 预览、采样点云、状态 JSON，以及接收链路中的完整通信消息。
 - 保存可获得的低频 IMU/关节/位姿遥测，并保留接收时间和上游时间字段。
 - 每个数据包显示采集时长、大小、视频帧数和点云计数。
+- 手机页面提供固定范围的“一键恢复系统并开始新采集”：封存当前任务，恢复视频、点云和录制链路，再自动创建新任务；不重启热点或机器人控制。
 - 录制停止后以 TAR 数据包导出，包含提取与交付脚本。
 - 单个损坏任务元数据不会导致整个网页状态接口失效。
 
@@ -27,12 +28,13 @@ GO2 机载多模态采集服务。它通过本地网页创建任务、开始/停
 - `offline_ingress/`：查看器接收回调中的被动通信镜像。
 - `extract.py` / `prepare_delivery.py`：电脑端提取和交付整理。
 - `OPERATOR_GUIDE.md`：现场操作说明。
+- `recovery.py` / `docs/RECOVERY_DEPLOYMENT.md`：固定范围恢复执行器、权限边界和实机验收步骤。
 
 ## 测试
 
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m unittest test_recorder.py test_hotspot_gateway.py
+python -m unittest test_recorder.py test_hotspot_gateway.py test_system_recovery.py
 node test_hotspot_ui.js
 node --check ui.js
 ```

@@ -1,5 +1,13 @@
 let busy=false,last=null,exportKey='';const $=id=>document.getElementById(id);
 function formatDuration(value,estimated){const total=Math.max(0,Math.round(Number(value)));if(!Number.isFinite(total))return '时长未知';const hours=Math.floor(total/3600),minutes=Math.floor(total%3600/60),seconds=total%60;const text=hours?hours+'小时 '+minutes+'分 '+seconds+'秒':minutes?minutes+'分 '+seconds+'秒':seconds+'秒';return (estimated?'约 ':'')+text}
+function showRecovery(r){
+ r=r||{state:'idle',message:'尚未执行系统恢复'};const running=r.state==='running';
+ $('recover').disabled=busy||running;$('recovery').textContent=r.message||'恢复状态未知';
+ if(running){$('state').textContent='正在恢复采集系统';$('start').disabled=$('stop').disabled=true}
+ else if(r.state==='failed')$('message').textContent=r.message||'系统恢复失败，请查看恢复日志';
+ else if(r.state==='succeeded')$('message').textContent='系统已恢复，并已开始新的采集任务。';
+ return running
+}
 async function req(path,data){
  const control=new AbortController(),timer=setTimeout(()=>control.abort(),8000);
  try{
@@ -9,12 +17,12 @@ async function req(path,data){
  finally{clearTimeout(timer)}
 }
 function render(d){
- last=d;const s=d.session||{},active=s.state==='recording',ready=d.source_readiness?.state==='ready';
+ last=d;const s=d.session||{},active=s.state==='recording',ready=d.source_readiness?.state==='ready',recovering=d.recovery?.state==='running';
  const topics=(active?s.communication_live?.mirror:s.communication_capture?.last_capture?.mirror)?.topics||{};
  $('state').textContent=active?'正在采集':s.state==='interrupted'?'上次采集意外中断':'准备采集';
  $('ready').textContent=d.source_readiness?.message||'正在检查数据源';
  $('start').hidden=active;$('stop').hidden=!active;
- $('start').disabled=!!(busy||active||!ready||d.battery_stop);$('stop').disabled=busy||!active;
+ $('start').disabled=!!(busy||active||!ready||d.battery_stop||recovering);$('stop').disabled=busy||!active||recovering;
  $('video').textContent=s.video||0;$('cloud').textContent=s.complete_cloud_messages||0;
  $('bytes').textContent=((s.bytes_total||s.bytes||0)/1048576).toFixed(1)+' MB';
  $('telemetry').textContent='低频机身状态 '+(topics['rt/lf/lowstate']||0)+' · 运动状态 '+(topics['rt/lf/sportmodestate']||0);
@@ -27,6 +35,7 @@ function render(d){
  const order=new Map((d.tasks||[]).map(t=>[t.id,t.order||0]));
  const runs=(d.session_summaries||[]).slice().sort((a,b)=>
   Number(b.id===s.id)-Number(a.id===s.id)||(order.get(b.task?.task_id)||0)-(order.get(a.task?.task_id)||0)||b.id.localeCompare(a.id)).slice(0,15);
+ showRecovery(d.recovery);
  const nextKey=JSON.stringify([active?s.id:null,runs.map(r=>[r.id,r.label,r.state,r.duration_seconds,r.duration_estimated])]);
  if(nextKey===exportKey)return;exportKey=nextKey;
  $('exports').replaceChildren();
@@ -39,7 +48,10 @@ function render(d){
 }
 async function refresh(){
  try{render(await req('/api/status'))}
- catch(e){$('start').disabled=$('stop').disabled=true;$('state').textContent='连接中断，录制状态未确认';$('ready').textContent='等待重新连接';$('message').textContent='关闭网页不会发出停止命令；请重新连接后查看状态并停止。'}
+ catch(e){
+  $('start').disabled=$('stop').disabled=true;$('state').textContent='连接中断，录制状态未确认';$('ready').textContent='等待重新连接';$('message').textContent='关闭网页不会发出停止命令；请重新连接后查看状态并停止。';
+  try{showRecovery(await req('/api/recovery/status'))}catch(_){$('recover').disabled=true;$('recovery').textContent='系统恢复入口暂不可用'}
+ }
 }
 async function action(start){
  if(busy)return;busy=true;$('start').disabled=$('stop').disabled=true;$('message').textContent=start?'正在开始…':'正在停止并保存…';
@@ -49,4 +61,11 @@ async function action(start){
  }catch(e){$('message').textContent=e.message}
  finally{busy=false;await refresh()}
 }
-$('start').onclick=()=>action(true);$('stop').onclick=()=>action(false);refresh();setInterval(()=>{if(!busy)refresh()},2000);
+async function recover(){
+ if(busy||!confirm('将封存当前录制，依次重启视频、点云与录制服务，并自动开始一个新任务。热点和机器人控制不会重启。是否继续？'))return;
+ busy=true;$('start').disabled=$('stop').disabled=$('recover').disabled=true;$('message').textContent='恢复请求正在提交，请勿重复点击……';
+ try{showRecovery(await req('/api/recover',{}));$('message').textContent='恢复已开始，通常在 90 秒内完成。'}
+ catch(e){$('message').textContent=e.message}
+ finally{busy=false;await refresh()}
+}
+$('start').onclick=()=>action(true);$('stop').onclick=()=>action(false);$('recover').onclick=recover;refresh();setInterval(()=>{if(!busy)refresh()},2000);

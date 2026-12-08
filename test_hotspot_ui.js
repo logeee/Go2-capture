@@ -1,10 +1,11 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const nodes={},posts=[];let offline=false,unauthorized=false,task=0;
 function el(){return {value:'',textContent:'',hidden:false,disabled:false,children:[],append(x){this.children.push(x)},replaceChildren(){this.children=[]}}}
-const state={session:null,source_readiness:{state:'ready',message:'ready'},session_summaries:[],disk_free_bytes:2**31};
-const context=vm.createContext({location:{hash:'',pathname:'/',search:''},history:{replaceState(){}},window:{addEventListener(){}},URLSearchParams,document:{getElementById:id=>nodes[id]||(nodes[id]=el()),createElement:el,createTextNode:text=>({textContent:text})},AbortController,setTimeout,clearTimeout,setInterval:()=>0,fetch:async(path,q)=>{
+const state={session:null,source_readiness:{state:'ready',message:'ready'},session_summaries:[],disk_free_bytes:2**31,recovery:{state:'idle',message:'idle'}};
+const context=vm.createContext({location:{hash:'',pathname:'/',search:''},history:{replaceState(){}},window:{addEventListener(){}},confirm:()=>true,URLSearchParams,document:{getElementById:id=>nodes[id]||(nodes[id]=el()),createElement:el,createTextNode:text=>({textContent:text})},AbortController,setTimeout,clearTimeout,setInterval:()=>0,fetch:async(path,q)=>{
  if(offline)throw Error('offline');if(unauthorized)return {ok:false,status:401,json:async()=>({error:'Login required'})};if(!q.body)return {ok:true,json:async()=>JSON.parse(JSON.stringify(state))};
  const data=JSON.parse(q.body);posts.push([path,data]);
+ if(path==='/api/recover'){state.recovery={state:'running',step:'requested',message:'recovering'};return {ok:true,json:async()=>state.recovery}}
  if(path==='/api/tasks')return {ok:true,json:async()=>({id:'task-'+(++task).toString(16).padStart(16,'0')})};
  if(path.endsWith('/start')){state.session={id:'20261118T000000-00000001',label:'auto',state:'recording',video:1,complete_cloud_messages:1};state.session_summaries=[state.session]}
  if(path==='/api/stop')state.session.state='stopped';
@@ -27,6 +28,9 @@ vm.runInContext(fs.readFileSync(process.argv[2]||'hotspot.js','utf8'),context);
  state.battery_stop=true;await vm.runInContext('refresh()',context);assert.equal(nodes.stop.disabled,false,'Low battery must not disable manual stop');
  state.session.state='interrupted';state.battery_stop=false;await vm.runInContext('refresh()',context);assert.match(nodes.state.textContent,/中断/);
  state.source_readiness.state='points_not_advancing';await vm.runInContext('refresh()',context);assert.equal(nodes.start.disabled,true);
+ state.recovery={state:'idle',message:'idle'};await vm.runInContext('recover()',context);
+ assert.equal(posts.filter(p=>p[0]==='/api/recover').length,1,'Recovery click submits one fixed request');assert.equal(nodes.recover.disabled,true);
+ state.recovery={state:'succeeded',message:'complete'};await vm.runInContext('refresh()',context);assert.match(nodes.message.textContent,/已恢复/);
  state.tasks=[{id:'older',order:1},{id:'newer',order:2}];state.session=null;
  state.session_summaries=[{id:'20261118T220000-00000001',label:'old clock',state:'stopped',duration_seconds:65,task:{task_id:'older'}},{id:'20261118T180000-00000002',label:'new task',state:'stopped',duration_seconds:3723,task:{task_id:'newer'}}];
  await vm.runInContext('refresh()',context);assert.match(nodes.exports.children[0].children[0].textContent,/^new task/,'Task order survives device wall-clock rollback');

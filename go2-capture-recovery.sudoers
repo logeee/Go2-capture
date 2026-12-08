@@ -1,0 +1,3 @@
+# The hotspot gateway can start only the fixed recovery unit. The browser never
+# supplies a service name or command-line argument.
+unitree ALL=(root) NOPASSWD: /usr/bin/systemctl start go2-capture-recovery.service

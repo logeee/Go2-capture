@@ -1,0 +1,15 @@
+[Unit]
+Description=Recover GO2 capture pipeline and start a new session
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /opt/go2-capture/recovery.py
+RuntimeDirectory=go2-capture-recovery
+RuntimeDirectoryMode=0755
+TimeoutStartSec=100
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectSystem=strict
+ReadOnlyPaths=/home/unitree/go2-preview-recorder

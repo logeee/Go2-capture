@@ -8,7 +8,7 @@ class BoundaryTests(unittest.TestCase):
  def setUp(self):
   self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
   self.ready=Path(self.temp.name)/'ready';self.ready.write_text('{}')
-  self.access=SimpleNamespace(config=dict(project=self.temp.name,ready_file=str(self.ready),network='192.168.50.0/24',public_origin='http://192.168.50.1',address='192.168.50.1'),backend=Mock(),low_battery=False,status=Mock(return_value={'ok':True}))
+  self.access=SimpleNamespace(config=dict(project=self.temp.name,ready_file=str(self.ready),network='192.168.50.0/24',public_origin='http://192.168.50.1',address='192.168.50.1'),backend=Mock(),low_battery=False,status=Mock(return_value={'ok':True}),recovery_status=Mock(return_value={'state':'running','step':'restarting_viewer'}),start_recovery=Mock(return_value={'state':'running','step':'requested'}))
   self.access.backend.credential.return_value='local-test-secret'
   self.cls=G.handler(self.access)
  def request(self,path='/api/status',peer='192.168.50.10',method='GET',extra=None,body=b'{}'):
@@ -18,6 +18,21 @@ class BoundaryTests(unittest.TestCase):
   return h
  def test_ap_status_without_browser_token(self):
   h=self.request();h.json_reply.assert_called_once_with(200,{'ok':True});self.access.backend.open.assert_not_called()
+ def test_recovery_status_survives_recorder_backend_failure(self):
+  self.access.status.side_effect=OSError('recorder down')
+  h=self.request('/api/recovery/status')
+  h.json_reply.assert_called_once_with(200,{'state':'running','step':'restarting_viewer'})
+  self.access.status.assert_not_called();self.access.backend.open.assert_not_called()
+ def test_recovery_accepts_only_empty_fixed_request(self):
+  headers={'Content-Type':'application/json','Content-Length':'2'}
+  h=self.request('/api/recover',method='POST',extra=headers,body=b'{}')
+  h.json_reply.assert_called_once_with(202,{'state':'running','step':'requested'})
+  self.access.start_recovery.assert_called_once_with()
+  self.access.start_recovery.reset_mock()
+  body=b'{"service":"ssh.service"}'
+  h=self.request('/api/recover',method='POST',extra={'Content-Type':'application/json','Content-Length':str(len(body))},body=body)
+  self.assertEqual(h.json_reply.call_args.args[0],400)
+  self.access.start_recovery.assert_not_called()
  def test_sources_outside_ap_rejected(self):
   for peer in ('192.168.123.18','192.168.40.55','192.168.50.1','127.0.0.1'):
    self.assertEqual(self.request(peer=peer).json_reply.call_args.args[0],403)
