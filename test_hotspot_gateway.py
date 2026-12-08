@@ -41,6 +41,25 @@ class BoundaryTests(unittest.TestCase):
    access.start_recovery()
   self.assertEqual(run.call_args.args[0],['/usr/bin/sudo','-n','/usr/bin/systemctl','start','--no-block','go2-capture-recovery.service'])
   self.assertNotIn('shell',run.call_args.kwargs)
+ def test_healthy_pipeline_hides_stale_recovery_failure(self):
+  config=dict(project=self.temp.name,ready_file=str(self.ready),network='192.168.50.0/24',public_origin='http://192.168.50.1',address='192.168.50.1')
+  access=G.CaptureAccess(config);access.backend=Mock()
+  access.backend.json.return_value={'session':None,'storage_external':True,
+   'source_readiness':{'state':'ready'}}
+  access.recovery_status=Mock(return_value={'state':'failed','step':'checking_storage',
+   'message':'恢复失败：未检测到外置硬盘'})
+  with patch.object(G,'reported_battery',return_value=None):state=access.status()
+  self.assertEqual(state['recovery'],{'state':'idle','step':'healthy_after_previous_failure',
+   'message':'系统已恢复正常'})
+ def test_unhealthy_pipeline_keeps_recovery_failure_visible(self):
+  config=dict(project=self.temp.name,ready_file=str(self.ready),network='192.168.50.0/24',public_origin='http://192.168.50.1',address='192.168.50.1')
+  access=G.CaptureAccess(config);access.backend=Mock()
+  access.backend.json.return_value={'session':None,'storage_external':True,
+   'source_readiness':{'state':'points_not_advancing'}}
+  failure={'state':'failed','step':'restarting_viewer','message':'恢复失败：点云未更新'}
+  access.recovery_status=Mock(return_value=failure)
+  with patch.object(G,'reported_battery',return_value=None):state=access.status()
+  self.assertEqual(state['recovery'],failure)
  def test_sources_outside_ap_rejected(self):
   for peer in ('192.168.123.18','192.168.40.55','192.168.50.1','127.0.0.1'):
    self.assertEqual(self.request(peer=peer).json_reply.call_args.args[0],403)

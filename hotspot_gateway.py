@@ -98,7 +98,13 @@ class CaptureAccess:
         d=self.backend.json('/api/status');s=d.get('session')
         try:d['battery']=reported_battery(self.config['project'],s)
         except OSError:d['battery']=None
-        d['battery_stop']=self.low_battery;d['recovery']=self.recovery_status();return d
+        recovery=self.recovery_status()
+        healthy=(d.get('storage_external') is True and
+            (d.get('source_readiness') or {}).get('state')=='ready')
+        if recovery.get('state')=='failed' and healthy:
+            recovery={'state':'idle','step':'healthy_after_previous_failure',
+                'message':'系统已恢复正常'}
+        d['battery_stop']=self.low_battery;d['recovery']=recovery;return d
     def watch(self):
         while not self.halt.wait(5):
             try:
