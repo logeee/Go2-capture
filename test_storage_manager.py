@@ -65,6 +65,8 @@ class StorageManagerTests(unittest.TestCase):
                 commands.append(command)
                 if command[0].endswith('lsblk'):
                     return Result(stdout=json.dumps(topology(disk)))
+                if command[0].endswith('mountpoint'):
+                    return Result(returncode=1)
                 if command[0].endswith('findmnt'):
                     return Result(returncode=1)
                 return Result()
@@ -78,6 +80,19 @@ class StorageManagerTests(unittest.TestCase):
                 'rw,nosuid,nodev,uid=1000,gid=1000,fmask=0022,dmask=0022',
                 '/dev/sda1', str(target)], commands)
             self.assertEqual(json.loads(state.read_text())['uuid_observed'], 'observed-only')
+
+    def test_parent_root_filesystem_is_not_treated_as_target_mount(self):
+        calls=[]
+        def runner(command, timeout=15):
+            calls.append(command)
+            if command[0].endswith('mountpoint'):
+                return Result(returncode=1)
+            if command[0].endswith('findmnt'):
+                return Result(stdout='/dev/nvme0n1p1')
+            return Result()
+        manager=S.StorageManager(runner=runner, target='/mnt/go2-capture')
+        self.assertIsNone(manager.current_source())
+        self.assertFalse(any(command[0].endswith('findmnt') for command in calls))
 
 
 if __name__ == '__main__':

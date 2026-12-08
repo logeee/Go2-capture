@@ -46,6 +46,7 @@ class SystemRecoveryTests(unittest.TestCase):
         return R.RecoveryController(
             backend_factory=lambda:backend,
             viewer_reader=viewer,
+            hotspot_reader=lambda:True,
             service_runner=lambda action,service:services.append((action,service)),
             status_writer=lambda value:statuses.append(value),
             monotonic=clock.monotonic,
@@ -124,6 +125,7 @@ class SystemRecoveryTests(unittest.TestCase):
         controller=R.RecoveryController(
             backend_factory=lambda:backend,
             viewer_reader=lambda:None,
+            hotspot_reader=lambda:True,
             service_runner=service,
             status_writer=lambda value:statuses.append(value),
             monotonic=clock.monotonic,
@@ -135,6 +137,21 @@ class SystemRecoveryTests(unittest.TestCase):
         self.assertEqual(services,[('restart',R.STORAGE)])
         self.assertEqual(statuses[-1]['state'],'failed')
         self.assertIn('未检测到外置',statuses[-1]['message'])
+
+    def test_hotspot_must_be_stable_before_new_session_starts(self):
+        backend=Backend(active=False);services=[];statuses=[];clock=Clock()
+        samples=iter([
+            {'connected':True,'video':{'frames':10},'lidar':{'point_version':20}},
+            {'connected':True,'video':{'frames':11},'lidar':{'point_version':21}},
+            {'connected':True,'video':{'frames':12},'lidar':{'point_version':22}},
+        ])
+        controller=self.controller(backend,lambda:next(samples),services,statuses,clock)
+        controller.hotspot_reader=lambda:False
+        with self.assertRaisesRegex(TimeoutError,'热点'):
+            controller.run()
+        self.assertFalse(any(path=='/api/tasks' for path,_ in backend.calls))
+        self.assertFalse(backend.started)
+        self.assertEqual(statuses[-1]['state'],'failed')
 
 
 if __name__=='__main__':

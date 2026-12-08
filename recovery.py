@@ -64,6 +64,33 @@ def viewer_status():
         return json.load(response)
 
 
+def hotspot_status():
+    active = subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet', HOTSPOT],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, timeout=4)
+    if active.returncode:
+        return False
+    address = subprocess.run(['/usr/sbin/ip', '-j', 'addr', 'show', 'dev', 'wlan0'],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, text=True, timeout=4)
+    radio = subprocess.run(['/usr/sbin/iw', 'dev', 'wlan0', 'info'],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, text=True, timeout=4)
+    listener = subprocess.run(['/usr/bin/ss', '-H', '-ltn'],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, text=True, timeout=4)
+    try:
+        addresses = json.loads(address.stdout)
+        has_address = any(item.get('local') == '192.168.50.1'
+            for link in addresses for item in link.get('addr_info', []))
+    except (TypeError, json.JSONDecodeError):
+        has_address = False
+    return (address.returncode == 0 and radio.returncode == 0 and
+        listener.returncode == 0 and has_address and
+        'type AP' in radio.stdout and 'ssid GO2-Capture' in radio.stdout and
+        '192.168.50.1:18891' in listener.stdout)
+
+
 def service_action(action, service):
     if action not in ('start', 'restart') or service not in ALLOWED_SERVICES:
         raise ValueError('Unsupported service action')
@@ -92,12 +119,14 @@ def write_status(value, path=STATUS):
 
 class RecoveryController:
     def __init__(self, backend_factory=Backend, viewer_reader=viewer_status,
+            hotspot_reader=hotspot_status,
             service_runner=service_action, status_writer=write_status,
             monotonic=time.monotonic, monotonic_ns=time.monotonic_ns,
             sleep=time.sleep,
             boot_id_reader=lambda: Path('/proc/sys/kernel/random/boot_id').read_text().strip()):
         self.backend_factory = backend_factory
         self.viewer_reader = viewer_reader
+        self.hotspot_reader = hotspot_reader
         self.service_runner = service_runner
         self.status_writer = status_writer
         self.monotonic = monotonic
@@ -157,6 +186,18 @@ class RecoveryController:
             self.sleep(1)
         raise TimeoutError('录制服务未就绪：%r' % ((last or {}).get('source_readiness'),))
 
+    def wait_hotspot(self, deadline):
+        stable = 0
+        while deadline - self.monotonic() > 0:
+            try:
+                stable = stable + 1 if self.hotspot_reader() else 0
+            except (OSError, ValueError, subprocess.SubprocessError):
+                stable = 0
+            if stable >= 3:
+                return
+            self.sleep(1)
+        raise TimeoutError('手机热点或采集网页没有恢复')
+
     def wait_recording_progress(self, backend, session_id, deadline):
         last = None
         while self.remaining(deadline) > 0:
@@ -208,6 +249,13 @@ class RecoveryController:
             self.service_runner('restart', RECORDER)
             backend, _ = self.wait_recorder(deadline)
 
+            # The hotspot supervisor deliberately refuses radio takeover while
+            # a capture is active. Refresh it while the recorder is idle, and
+            # require stable AP/address/gateway evidence before recording.
+            self.update('restarting_hotspot', '正在刷新手机热点和网页入口')
+            self.service_runner('restart', HOTSPOT)
+            self.wait_hotspot(deadline)
+
             self.update('starting_new_session', '检查通过，正在创建新的采集任务')
             task = backend.json('/api/tasks', {'name': '恢复采集 ' + time.strftime('%Y-%m-%d %H:%M:%S'),
                 'notes': 'automatic capture pipeline recovery'})
@@ -217,9 +265,6 @@ class RecoveryController:
                 raise RuntimeError('录制服务未返回任务编号')
             progress = self.wait_recording_progress(backend, self.started_session, deadline)
 
-            self.update('restarting_hotspot', '采集已恢复，正在刷新手机热点和网页入口',
-                session_id=self.started_session)
-            self.service_runner('restart', HOTSPOT)
             self.status.update(state='succeeded', step='complete',
                 message='采集系统已全部恢复并开始新采集',
                 session_id=self.started_session, video=progress.get('video', 0),

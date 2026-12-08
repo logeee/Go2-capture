@@ -93,8 +93,11 @@ class StorageManager:
         return (result.stdout or '').strip()
 
     def current_source(self):
+        mounted = self.runner(['/usr/bin/mountpoint', '-q', str(self.target)])
+        if mounted.returncode != 0:
+            return None
         result = self.runner(['/usr/bin/findmnt', '-n', '-o', 'SOURCE',
-            '--target', str(self.target)])
+            '--mountpoint', str(self.target)])
         return (result.stdout or '').strip() if result.returncode == 0 else None
 
     @staticmethod
